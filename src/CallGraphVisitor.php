@@ -32,6 +32,9 @@ class CallGraphVisitor extends NodeVisitorAbstract
     // constructorParamName → shortClassName (used to resolve $this->prop = $param)
     private array $constructorParams = [];
 
+    // localVarName → shortClassName (per-method: new ClassName() and app(ClassName::class))
+    private array $localVarTypes = [];
+
     // Outputs (accumulated across all files)
     public array $classNodes  = [];
     public array $classEdges  = [];
@@ -53,6 +56,7 @@ class CallGraphVisitor extends NodeVisitorAbstract
         $this->currentMethod    = '';
         $this->propertyTypes    = [];
         $this->constructorParams = [];
+        $this->localVarTypes    = [];
     }
 
     private function detectLayer(string $path): string
@@ -123,6 +127,7 @@ class CallGraphVisitor extends NodeVisitorAbstract
         if ($node instanceof Node\Stmt\ClassMethod && $this->currentClass !== '') {
             $methodName          = (string) $node->name;
             $this->currentMethod = $methodName;
+            $this->localVarTypes = [];
 
             $nodeId = "{$this->currentClass}::{$methodName}";
             $this->methodNodes[$nodeId] = [
@@ -176,6 +181,38 @@ class CallGraphVisitor extends NodeVisitorAbstract
             return null;
         }
 
+        // ── $var = new ClassName(...) ─────────────────────────────────────────
+        if (
+            $node instanceof Node\Expr\Assign
+            && $node->var instanceof Node\Expr\Variable
+            && $node->expr instanceof Node\Expr\New_
+            && $node->expr->class instanceof Node\Name
+            && $this->currentMethod !== ''
+        ) {
+            $varName = (string) $node->var->name;
+            $this->localVarTypes[$varName] = $node->expr->class->getLast();
+            return null;
+        }
+
+        // ── $var = app(ClassName::class) ──────────────────────────────────────
+        if (
+            $node instanceof Node\Expr\Assign
+            && $node->var instanceof Node\Expr\Variable
+            && $node->expr instanceof Node\Expr\FuncCall
+            && $node->expr->name instanceof Node\Name
+            && (string) $node->expr->name === 'app'
+            && count($node->expr->args) >= 1
+            && $node->expr->args[0]->value instanceof Node\Expr\ClassConstFetch
+            && $node->expr->args[0]->value->class instanceof Node\Name
+            && $node->expr->args[0]->value->name instanceof Node\Identifier
+            && (string) $node->expr->args[0]->value->name === 'class'
+            && $this->currentMethod !== ''
+        ) {
+            $varName = (string) $node->var->name;
+            $this->localVarTypes[$varName] = $node->expr->args[0]->value->class->getLast();
+            return null;
+        }
+
         // ── $this->prop->method() ────────────────────────────────────────────
         if (
             $node instanceof Node\Expr\MethodCall
@@ -191,6 +228,59 @@ class CallGraphVisitor extends NodeVisitorAbstract
             $calleeMethod = (string) $node->name;
             $calleeClass  = $this->propertyTypes[$propName] ?? null;
 
+            if ($calleeClass !== null) {
+                $this->addEdge($this->currentClass, $this->currentMethod, $calleeClass, $calleeMethod);
+            }
+            return null;
+        }
+
+        // ── $this->method() direct self-call ─────────────────────────────────
+        if (
+            $node instanceof Node\Expr\MethodCall
+            && $node->var instanceof Node\Expr\Variable
+            && $node->var->name === 'this'
+            && $node->name instanceof Node\Identifier
+            && $this->currentClass !== ''
+            && $this->currentMethod !== ''
+        ) {
+            $calleeMethod = (string) $node->name;
+            $this->addEdge($this->currentClass, $this->currentMethod, $this->currentClass, $calleeMethod);
+            return null;
+        }
+
+        // ── app(ClassName::class)->method() ──────────────────────────────────
+        if (
+            $node instanceof Node\Expr\MethodCall
+            && $node->var instanceof Node\Expr\FuncCall
+            && $node->var->name instanceof Node\Name
+            && (string) $node->var->name === 'app'
+            && count($node->var->args) >= 1
+            && $node->var->args[0]->value instanceof Node\Expr\ClassConstFetch
+            && $node->var->args[0]->value->class instanceof Node\Name
+            && $node->var->args[0]->value->name instanceof Node\Identifier
+            && (string) $node->var->args[0]->value->name === 'class'
+            && $node->name instanceof Node\Identifier
+            && $this->currentClass !== ''
+            && $this->currentMethod !== ''
+        ) {
+            $calleeClass  = $node->var->args[0]->value->class->getLast();
+            $calleeMethod = (string) $node->name;
+            $this->addEdge($this->currentClass, $this->currentMethod, $calleeClass, $calleeMethod);
+            return null;
+        }
+
+        // ── $localVar->method() ──────────────────────────────────────────────
+        if (
+            $node instanceof Node\Expr\MethodCall
+            && $node->var instanceof Node\Expr\Variable
+            && $node->var->name !== 'this'
+            && $node->name instanceof Node\Identifier
+            && $this->currentClass !== ''
+            && $this->currentMethod !== ''
+        ) {
+            $varName      = (string) $node->var->name;
+            $calleeClass  = $this->localVarTypes[$varName] ?? null;
+            $calleeMethod = (string) $node->name;
             if ($calleeClass !== null) {
                 $this->addEdge($this->currentClass, $this->currentMethod, $calleeClass, $calleeMethod);
             }
