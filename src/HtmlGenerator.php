@@ -1,0 +1,265 @@
+<?php
+
+namespace GraphTool;
+
+class HtmlGenerator
+{
+    private const LAYER_COLORS = [
+        'Route'        => ['bg' => '#14532d', 'border' => '#4ade80'],
+        'Controller'   => ['bg' => '#1e3a5f', 'border' => '#60a5fa'],
+        'Service'      => ['bg' => '#7c2d12', 'border' => '#fb923c'],
+        'Repository'   => ['bg' => '#500724', 'border' => '#f472b6'],
+        'Model'        => ['bg' => '#3b0764', 'border' => '#c084fc'],
+        'Policy'       => ['bg' => '#083344', 'border' => '#22d3ee'],
+        'Middleware'   => ['bg' => '#1c1917', 'border' => '#a8a29e'],
+        'Command'      => ['bg' => '#1c1917', 'border' => '#d97706'],
+        'Notification' => ['bg' => '#1e1b4b', 'border' => '#818cf8'],
+        'External'     => ['bg' => '#1f2937', 'border' => '#6b7280'],
+    ];
+
+    public static function generate(
+        string $projectPath,
+        array  $classNodes,
+        array  $classEdges,
+        array  $methodNodes,
+        array  $methodEdges,
+        string $generatedAt = ''
+    ): string {
+        if (!$generatedAt) $generatedAt = date('Y-m-d H:i:s');
+        $projectName = htmlspecialchars(basename($projectPath));
+        $cnJson     = self::toNodes($classNodes);
+        $ceJson     = self::toEdges($classEdges);
+        $mnJson     = self::toNodes($methodNodes);
+        $meJson     = self::toEdges($methodEdges);
+        $colorsJson = json_encode(self::LAYER_COLORS, JSON_UNESCAPED_UNICODE);
+        return self::build($projectName, $generatedAt, $cnJson, $ceJson, $mnJson, $meJson, $colorsJson);
+    }
+
+    private static function toNodes(array $nodes): string
+    {
+        $out = [];
+        foreach ($nodes as $n) {
+            $out[] = ['data' => ['id' => $n['id'], 'label' => $n['label'], 'layer' => $n['layer']]];
+        }
+        return json_encode(array_values($out), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    private static function toEdges(array $edges): string
+    {
+        $out = [];
+        foreach ($edges as $e) {
+            $out[] = ['data' => [
+                'id'     => $e['source'] . '__' . $e['target'],
+                'source' => $e['source'],
+                'target' => $e['target'],
+                'label'  => $e['label'],
+                'weight' => (int) $e['weight'],
+            ]];
+        }
+        return json_encode(array_values($out), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    private static function makeJs(
+        string $colorsJson, string $cnJson, string $ceJson,
+        string $mnJson, string $meJson
+    ): string {
+        // Nowdoc: no PHP variable interpolation — safe for JS $ signs
+        $tpl = <<<'JSEOF'
+(function(){
+var COLORS=__COLORS__;
+var classNodes=__CN__;
+var classEdges=__CE__;
+var methodNodes=__MN__;
+var methodEdges=__ME__;
+var def={bg:'#1f2937',border:'#6b7280'};
+function col(l){return COLORS[l]||def;}
+var legendEl=document.getElementById('legend');
+var hidden=new Set();
+Object.keys(COLORS).forEach(function(layer){
+  var c=col(layer),div=document.createElement('div');
+  div.className='lrow';div.dataset.layer=layer;
+  div.innerHTML='<span class="dot" style="background:'+c.border+'"></span>'+layer;
+  div.onclick=function(){toggleLayer(layer,div);};
+  legendEl.appendChild(div);
+});
+var cy=null;
+var lo={name:'cose',animate:false,randomize:false,nodeRepulsion:5500,idealEdgeLength:110,nodeDimensionsIncludeLabels:true,padding:40};
+function buildEls(nodes,edges){
+  var els=[];
+  nodes.forEach(function(n){
+    var c=col(n.data.layer),d=Object.assign({},n.data,{bg:c.bg,border:c.border});
+    els.push({data:d});
+  });
+  edges.forEach(function(e){els.push(e);});
+  return els;
+}
+var sty=[
+  {selector:'node',style:{label:'data(label)','background-color':'data(bg)','border-color':'data(border)','border-width':2,color:'#f1f5f9','font-size':11,'text-valign':'center','text-halign':'center',padding:8,shape:'roundrectangle','text-wrap':'wrap','text-max-width':130,'min-zoomed-font-size':9,'width':'label','height':'label'}},
+  {selector:'edge',style:{label:'data(label)','curve-style':'bezier','target-arrow-shape':'triangle','line-color':'#334155','target-arrow-color':'#334155','font-size':9,color:'#94a3b8','text-background-color':'#0f172a','text-background-opacity':0.85,'text-background-padding':2,'min-zoomed-font-size':12,'width':'mapData(weight,1,10,1,4)',opacity:0.85}},
+  {selector:'.lo',style:{opacity:0.06}},
+  {selector:'.hi',style:{'border-color':'#fbbf24','border-width':3,opacity:1}},
+  {selector:'node.hidden',style:{display:'none'}},
+  {selector:'edge.hidden',style:{display:'none'}}
+];
+function initCy(els){
+  if(cy)cy.destroy();
+  cy=cytoscape({container:document.getElementById('cy'),elements:els,style:sty,layout:lo});
+  cy.on('tap','node',function(evt){
+    var n=evt.target,d=n.data(),panel=document.getElementById('panel');
+    document.getElementById('ptitle').textContent=d.label;
+    var nb=n.neighborhood().nodes();
+    var html='Layer: <b style="color:#e2e8f0">'+(d.layer||'&mdash;')+'</b><br><code>'+d.id+'</code>';
+    html+='<br><span style="color:#64748b">&larr; '+n.incomers().edges().length+' in &nbsp;&rarr; '+n.outgoers().edges().length+' out</span>';
+    if(nb.length>0&&nb.length<=25){
+      html+='<div class="conns">';
+      nb.forEach(function(x){
+        var l=x.data('label').replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+        html+='<div class="conn" onclick="doSearch(\''+l+'\')">&bull; '+x.data('label')+'</div>';
+      });
+      html+='</div>';
+    }
+    document.getElementById('pbody').innerHTML=html;
+    panel.style.display='block';
+    cy.elements().addClass('lo');
+    n.removeClass('lo').addClass('hi');
+    n.connectedEdges().removeClass('lo');
+    n.neighborhood().nodes().removeClass('lo');
+  });
+  cy.on('tap',function(evt){
+    if(evt.target===cy){cy.elements().removeClass('lo hi');document.getElementById('panel').style.display='none';}
+  });
+  hidden.forEach(function(layer){
+    cy.nodes('[layer="'+layer+'"]').addClass('hidden');
+    cy.edges().filter(function(e){
+      return cy.$id(e.data('source')).hasClass('hidden')||cy.$id(e.data('target')).hasClass('hidden');
+    }).addClass('hidden');
+  });
+  updateStats();
+}
+function updateStats(){
+  if(!cy)return;
+  document.getElementById('stats').textContent=cy.nodes(':visible').length+' nodes \xb7 '+cy.edges(':visible').length+' edges';
+}
+function toggleLayer(layer,el){
+  if(hidden.has(layer)){
+    hidden.delete(layer);el.classList.remove('muted');
+    if(cy){
+      cy.nodes('[layer="'+layer+'"]').removeClass('hidden');
+      cy.edges().filter(function(e){
+        return!cy.$id(e.data('source')).hasClass('hidden')&&!cy.$id(e.data('target')).hasClass('hidden');
+      }).removeClass('hidden');
+    }
+  }else{
+    hidden.add(layer);el.classList.add('muted');
+    if(cy){
+      cy.nodes('[layer="'+layer+'"]').addClass('hidden');
+      cy.edges().filter(function(e){
+        return cy.$id(e.data('source')).hasClass('hidden')||cy.$id(e.data('target')).hasClass('hidden');
+      }).addClass('hidden');
+    }
+  }
+  updateStats();
+}
+window.reLayout=function(){if(cy)cy.layout(lo).run();};
+window.show=function(m){
+  document.getElementById('bClass').classList.toggle('on',m==='class');
+  document.getElementById('bMethod').classList.toggle('on',m==='method');
+  initCy(buildEls(m==='class'?classNodes:methodNodes,m==='class'?classEdges:methodEdges));
+};
+window.doSearch=function(q){
+  if(!cy)return;
+  cy.elements().removeClass('lo hi');
+  if(!q)return;
+  var ql=q.toLowerCase();
+  var hit=cy.nodes(':visible').filter(function(n){return n.data('label').toLowerCase().indexOf(ql)!==-1;});
+  if(hit.length){
+    cy.elements().addClass('lo');
+    hit.removeClass('lo').addClass('hi');
+    hit.connectedEdges().removeClass('lo');
+    if(hit.length===1)cy.animate({fit:{eles:hit.neighborhood().add(hit),padding:80},duration:400});
+  }
+};
+document.getElementById('q').addEventListener('keydown',function(e){if(e.key==='Escape'){this.value='';window.doSearch('');}});
+show('class');
+})();
+JSEOF;
+        return str_replace(
+            ['__COLORS__', '__CN__', '__CE__', '__MN__', '__ME__'],
+            [$colorsJson, $cnJson, $ceJson, $mnJson, $meJson],
+            $tpl
+        );
+    }
+
+    private static function build(
+        string $projectName, string $generatedAt,
+        string $cnJson, string $ceJson,
+        string $mnJson, string $meJson, string $colorsJson
+    ): string {
+        $js = self::makeJs($colorsJson, $cnJson, $ceJson, $mnJson, $meJson);
+        return <<<HTML
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Call Graph &middot; {$projectName}</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.30.2/cytoscape.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#0f172a;color:#f1f5f9}
+#hdr{padding:10px 16px;background:#1e293b;border-bottom:1px solid #334155;display:flex;align-items:center;gap:12px}
+#hdr h1{font-size:15px;font-weight:700;color:#f87171}
+#hdr .meta{font-size:11px;color:#64748b;margin-left:auto}
+#bar{padding:6px 12px;background:#1e293b;border-bottom:1px solid #334155;display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+button{padding:4px 10px;border:1px solid #334155;background:#0f172a;color:#cbd5e1;border-radius:4px;cursor:pointer;font-size:12px;font-family:inherit}
+button.on{background:#dc2626;border-color:#dc2626;color:#fff}
+button:hover:not(.on){background:#1e293b}
+input[type=text]{padding:4px 9px;border:1px solid #334155;background:#0f172a;color:#f1f5f9;border-radius:4px;font-size:12px;width:200px;outline:none}
+input[type=text]:focus{border-color:#3b82f6}
+.sep{color:#334155;padding:0 2px}
+#cy{width:100%;height:calc(100vh - 88px)}
+#panel{position:fixed;bottom:14px;right:14px;background:#1e293b;border:1px solid #334155;border-radius:8px;padding:12px 14px;width:270px;font-size:12px;display:none;z-index:20;box-shadow:0 4px 20px rgba(0,0,0,.5)}
+#panel h3{color:#f87171;margin-bottom:8px;font-size:13px;padding-right:18px;word-break:break-word}
+.pclose{position:absolute;top:10px;right:12px;cursor:pointer;color:#64748b;font-size:15px}
+#panel p{line-height:1.7;color:#94a3b8}
+#panel code{color:#7dd3fc;font-size:11px;word-break:break-all}
+#panel .conns{margin-top:8px;border-top:1px solid #334155;padding-top:8px;max-height:120px;overflow-y:auto}
+#panel .conn{color:#e2e8f0;padding:2px 6px;border-radius:3px;cursor:pointer;margin-bottom:3px}
+#panel .conn:hover{background:#334155}
+#legend{position:fixed;top:96px;left:12px;background:#1e293b;border:1px solid #334155;border-radius:8px;padding:10px 12px;font-size:11px;z-index:20}
+#legend h4{color:#64748b;margin-bottom:7px;font-size:10px;text-transform:uppercase;letter-spacing:.6px}
+.lrow{display:flex;align-items:center;margin-bottom:4px;color:#cbd5e1;cursor:pointer;padding:1px 3px;border-radius:3px}
+.lrow:hover{background:#334155}.lrow.muted{opacity:.3}
+.dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px}
+#stats{font-size:11px;color:#64748b;margin-left:4px}
+</style>
+</head>
+<body>
+<div id="hdr">
+  <h1>&#11042; {$projectName}</h1>
+  <span class="meta">Generated: {$generatedAt}</span>
+</div>
+<div id="bar">
+  <button id="bClass" class="on" onclick="show('class')">Class View</button>
+  <button id="bMethod" onclick="show('method')">Method View</button>
+  <span class="sep">|</span>
+  <button onclick="reLayout()">Re-layout</button>
+  <button onclick="cy&amp;&amp;cy.fit(cy.nodes(':visible'),40)">Fit</button>
+  <button onclick="cy&amp;&amp;cy.zoom(cy.zoom()*1.25)">+</button>
+  <button onclick="cy&amp;&amp;cy.zoom(cy.zoom()*0.8)">-</button>
+  <span class="sep">|</span>
+  <input type="text" id="q" placeholder="Search node..." oninput="doSearch(this.value)">
+  <span id="stats"></span>
+</div>
+<div id="cy"></div>
+<div id="panel">
+  <span class="pclose" onclick="this.parentElement.style.display='none'">&#x2715;</span>
+  <h3 id="ptitle"></h3><p id="pbody"></p>
+</div>
+<div id="legend"><h4>Layers (click to toggle)</h4></div>
+<script>{$js}</script>
+</body>
+</html>
+HTML;
+    }
+}
