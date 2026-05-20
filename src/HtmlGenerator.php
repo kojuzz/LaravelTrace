@@ -244,9 +244,9 @@ input[type=text]:focus{border-color:#3b82f6}
   <button id="bMethod" onclick="show('method')">Method View</button>
   <span class="sep">|</span>
   <button onclick="reLayout()">Re-layout</button>
-  <button onclick="cy&amp;&amp;cy.fit(cy.nodes(':visible'),40)">Fit</button>
-  <button onclick="cy&amp;&amp;cy.zoom(cy.zoom()*1.25)">+</button>
-  <button onclick="cy&amp;&amp;cy.zoom(cy.zoom()*0.8)">-</button>
+  <button onclick="cy&&cy.fit(cy.nodes(':visible'),40)">Fit</button>
+  <button onclick="cy&&cy.zoom(cy.zoom()*1.25)">+</button>
+  <button onclick="cy&&cy.zoom(cy.zoom()*0.8)">-</button>
   <span class="sep">|</span>
   <input type="text" id="q" placeholder="Search node..." oninput="doSearch(this.value)">
   <span id="stats"></span>
