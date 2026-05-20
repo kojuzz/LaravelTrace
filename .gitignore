@@ -1,0 +1,15 @@
+# Personal notes
+plan.md
+
+# Environment — project paths (never commit)
+.env
+
+# Generated output directories
+output/
+output-*/
+
+# Dependencies
+vendor/
+
+# Composer cache
+composer.lock

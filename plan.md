@@ -17,8 +17,11 @@ Standalone tool (separate from any Laravel project) that:
 | File | Purpose |
 |---|---|
 | `composer.json` | nikic/php-parser ^5.0 dependency |
+| `.env` | Project paths (gitignored — never commit) |
+| `.env.example` | Template for .env |
 | `analyze.php` | CLI entry point — parses project, exports CSVs + graph.html |
-| `watch.sh` | File watcher — auto-regenerates on PHP file change |
+| `run.sh` | One-time generate + auto-open browser (supports short project names via .env) |
+| `watch.sh` | File watcher — auto-regenerates on PHP file change (supports short project names via .env) |
 | `src/CallGraphVisitor.php` | Core AST visitor — extracts nodes & edges |
 | `src/HtmlGenerator.php` | Generates interactive Cytoscape.js HTML graph |
 
@@ -51,13 +54,37 @@ PHP project files (app/, routes/)
 ```bash
 cd /Users/sawdaniel/workspace/tools/php-graph-tool
 
-php analyze.php \
-  --path=/path/to/laravel-project \
-  --output=./output
+# List available projects
+./run.sh
 
-# Then open
+# Generate + auto-open browser (named project)
+./run.sh atx
+./run.sh checklist
+
+# Direct mode (without named project)
+php analyze.php --path=/path/to/laravel-project --output=./output
 open ./output/graph.html
 ```
+
+### Named Projects (.env configuration)
+
+Create `.env` from `.env.example` and fill in your project paths:
+
+```env
+MYAPP_PATH=/path/to/your/laravel-project
+MYAPP_OUTPUT=./output-myapp
+
+ATX_PATH=/Users/sawdaniel/workspace/employment/occamlab/projects/atx-2026-regportal
+ATX_OUTPUT=./output-atx
+
+CHECKLIST_PATH=/Users/sawdaniel/workspace/freelance/projects/production/php/checklist-backend
+CHECKLIST_OUTPUT=./output-checklist
+```
+
+**Convention:** `{NAME}_PATH` and `{NAME}_OUTPUT` (NAME must be uppercase in .env)  
+Run with the lowercase name: `./run.sh myapp`, `./watch.sh atx`, etc.
+
+**Note:** `.env` is gitignored — never commit real paths. Copy `.env.example` and customize for each machine.
 
 ---
 
@@ -137,17 +164,19 @@ Regex parses `routes/*.php` for `Route::verb('path', [Controller::class, 'method
 
 Requires fswatch: `/opt/homebrew/bin/fswatch` (already installed)
 
-Run `watch.sh` in a terminal and keep it open. Every time a `.php` file in `app/` or `routes/` is saved, CSVs and `graph.html` are regenerated automatically. Reload the browser tab to see changes.
+Run `watch.sh` in a terminal and keep it open. Browser opens automatically on first run. Every time a `.php` file in `app/` or `routes/` is saved, CSVs and `graph.html` are regenerated automatically and the browser tab auto-reloads (if using live-server) or shows a ready message.
 
 ### All Projects
 
 ```bash
 cd /Users/sawdaniel/workspace/tools/php-graph-tool
 
-# ── atx-2026-regportal ────────────────────────────────────────────────────────
-./watch.sh \
-  --path=/Users/sawdaniel/workspace/employment/occamlab/projects/atx-2026-regportal \
-  --output=./output-atx
+# Named project (short command)
+./watch.sh atx
+./watch.sh checklist
+
+# Direct mode (without named project)
+./watch.sh --path=/path/to/laravel-project --output=./output
 ```
 
 ### Optional: browser auto-reload
@@ -168,15 +197,35 @@ live-server ./output-atx --open=graph.html
 
 | Setup | When File Changes | Browser Action | Experience |
 |---|---|---|---|
-| **watch.sh alone** | `graph.html` regenerates in 0.5s | Manual F5 refresh needed | Watch terminal shows success, manually reload tab |
-| **watch.sh + live-server** | `graph.html` regenerates → live-server detects change → sends signal | **Auto-refresh** (no action needed) | Watch terminal shows success, browser auto-reloads |
+| **watch.sh alone** | `graph.html` regenerates in 0.5s | Auto-open on first run; manual F5 on changes | Watch terminal shows success, browser opens initially, then refresh manually |
+| **watch.sh + live-server** | `graph.html` regenerates → live-server detects change → sends signal | Auto-open on first run; **auto-refresh** on changes | Watch terminal shows success, browser opens initially, then auto-reloads after each change |
 
 **Recommendation:**  
-Use `live-server` for smooth development workflow — changes appear in browser automatically. Use `watch.sh` alone if you prefer manual control or can't run an extra terminal.
+For smooth development, set up `.env` with your project paths, then:
+- Use `./run.sh myapp` for one-time analysis
+- Use `./watch.sh myapp` for continuous development (opens browser automatically)
+- Optionally add `live-server` for automatic browser refresh on changes
 
 ---
 
 ## CLI Reference
+
+### run.sh — one-time generate + open browser
+
+```
+./run.sh                     # List available projects
+./run.sh <project>           # Generate + open browser (named project)
+./run.sh --path=<dir> ...    # Direct mode
+```
+
+### watch.sh — continuous file watcher
+
+```
+./watch.sh <project>              # Watch named project
+./watch.sh --path=<dir> ...       # Direct mode
+```
+
+### analyze.php — raw CLI
 
 ```
 php analyze.php --path=<dir> [--output=<dir>] [--include-facades] [--help]

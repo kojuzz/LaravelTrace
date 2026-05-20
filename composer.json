@@ -1,6 +1,6 @@
 {
     "name": "tools/php-graph-tool",
-    "description": "PHP static analysis tool for generating Gephi-compatible call graphs",
+    "description": "PHP static analysis tool for generating call graphs",
     "require": {
         "php": "^8.1",
         "nikic/php-parser": "^5.0"
