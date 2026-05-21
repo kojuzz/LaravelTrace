@@ -123,11 +123,20 @@ Disable with `--no-js`; force-enable with `--include-js`.
 | `axios.get/post/put/delete(url)` | `axios.post('/api/path', data)` |
 | Inertia `router.verb(route('name'))` | `router.put(route('profile.update'), data)` |
 | Inertia `useForm` | `form.post(route('register'))` |
+| ES6 import call | `import { foo } from './bar'; foo(arg)` — JS→JS edge |
 
 ### URL matching
 - Template literal vars (`${id}`) normalized to `{param}` before matching
 - Named routes (`route('name')`) resolved via Laravel `->name()` declarations
 - Unmatched URLs → `External` layer node (no error)
+
+### Edge colors in Frontend View
+
+| Color | Meaning |
+|---|---|
+| Dashed purple | JS function → Route (API call) |
+| Dashed teal | JS function → JS function (import + call) |
+| Solid blue | Route → Controller |
 
 ## Output Files
 

@@ -80,6 +80,14 @@ class JsCallScanner
         $lines    = explode("\n", $scriptContent);
         $nLines   = count($lines);
 
+        // ── Import parsing ────────────────────────────────────────────────────
+        $parsed       = $this->parseImports($scriptContent);
+        $importMap    = $parsed['importMap'];  // [localName => 'JS::file::fn']
+        $nsMap        = $parsed['nsMap'];      // [alias => 'JS::file']
+        $importPattern = !empty($importMap)
+            ? '/\b(' . implode('|', array_map('preg_quote', array_keys($importMap))) . ')\s*\(/'
+            : null;
+
         $currentFn  = '(module)';
         $braceDepth = 0;
         // Stack entries: [fnName, depthAtDeclaration]
@@ -116,6 +124,21 @@ class JsCallScanner
             $calls = $this->extractCalls($line, $lines, $i, $nLines);
             foreach ($calls as $call) {
                 $this->recordCall($filename, $currentFn, $call['method'], $call['url'], $call['urlType']);
+            }
+
+            // ── JS function call extraction (import dependencies) ──────────
+            if ($importPattern !== null && preg_match_all($importPattern, $line, $fc)) {
+                foreach ($fc[1] as $calledName) {
+                    $this->recordFnCall($filename, $currentFn, $importMap[$calledName], $calledName);
+                }
+            }
+            foreach ($nsMap as $alias => $targetFile) {
+                if (preg_match_all('/\b' . preg_quote($alias, '/') . '\.(\w+)\s*\(/', $line, $nc)) {
+                    foreach ($nc[1] as $methodName) {
+                        if (in_array($methodName, ['length', 'prototype', 'constructor'], true)) continue;
+                        $this->recordFnCall($filename, $currentFn, $targetFile . '::' . $methodName, $alias . '.' . $methodName);
+                    }
+                }
             }
         }
     }
@@ -333,5 +356,126 @@ class JsCallScanner
         }
 
         return $bestMatch;
+    }
+
+    // ─── Import parsing ───────────────────────────────────────────────────────
+
+    /**
+     * Parse ES6 import declarations and return two maps:
+     *   importMap: [localName => 'JS::file::exportedName']  (named + default imports)
+     *   nsMap:     [alias     => 'JS::file']                (namespace: import * as X)
+     *
+     * Only LOCAL imports (path starts with ./ ../ or @/) are tracked.
+     * npm packages (e.g. 'vue', 'axios') are ignored.
+     *
+     * @return array{importMap: array<string,string>, nsMap: array<string,string>}
+     */
+    private function parseImports(string $content): array
+    {
+        $importMap = [];
+        $nsMap     = [];
+
+        $isLocal = static fn(string $p): bool =>
+            str_starts_with($p, './') || str_starts_with($p, '../') || str_starts_with($p, '@/');
+
+        $resolveFile = static function (string $path): string {
+            $base = basename($path);
+            foreach (['.js', '.vue', '.ts', '.jsx', '.tsx'] as $ext) {
+                if (str_ends_with($base, $ext)) {
+                    return substr($base, 0, -strlen($ext));
+                }
+            }
+            return $base;
+        };
+
+        // ── Pattern 1: import { foo, bar as baz } from './path'
+        preg_match_all(
+            '/import\s*\{([^}]+)\}\s*from\s*[\'"]([^\'"]+)[\'"]/',
+            $content, $ms, PREG_SET_ORDER
+        );
+        foreach ($ms as $m) {
+            if (!$isLocal($m[2])) continue;
+            $file       = $resolveFile($m[2]);
+            $specifiers = preg_split('/\s*,\s*/', trim($m[1]));
+            foreach ($specifiers as $spec) {
+                $spec = trim($spec);
+                if ($spec === '') continue;
+                if (preg_match('/(\w+)\s+as\s+(\w+)/', $spec, $as)) {
+                    // import { original as alias } → alias maps to original
+                    $importMap[$as[2]] = "JS::{$file}::{$as[1]}";
+                } else {
+                    $importMap[$spec] = "JS::{$file}::{$spec}";
+                }
+            }
+        }
+
+        // ── Pattern 2: import * as X from './path'
+        preg_match_all(
+            '/import\s*\*\s*as\s+(\w+)\s+from\s*[\'"]([^\'"]+)[\'"]/',
+            $content, $ms, PREG_SET_ORDER
+        );
+        foreach ($ms as $m) {
+            if (!$isLocal($m[2])) continue;
+            $nsMap[$m[1]] = 'JS::' . $resolveFile($m[2]);
+        }
+
+        // ── Pattern 3: import DefaultName from './path'  (no braces, no *)
+        preg_match_all(
+            '/import\s+([A-Za-z_$][\w$]*)\s+from\s*[\'"]([^\'"]+)[\'"]/',
+            $content, $ms, PREG_SET_ORDER
+        );
+        foreach ($ms as $m) {
+            if (!$isLocal($m[2])) continue;
+            // Only if not already captured as named import
+            if (!isset($importMap[$m[1]])) {
+                $importMap[$m[1]] = 'JS::' . $resolveFile($m[2]) . '::(default)';
+            }
+        }
+
+        return ['importMap' => $importMap, 'nsMap' => $nsMap];
+    }
+
+    // ─── JS→JS function call recording ───────────────────────────────────────
+
+    /**
+     * Record a JS→JS import-based function call edge.
+     * Creates source/target nodes if they don't exist yet.
+     */
+    private function recordFnCall(string $filename, string $fnName, string $targetNodeId, string $label): void
+    {
+        $srcNodeId = 'JS::' . $filename . '::' . $fnName;
+
+        if (!isset($this->jsNodes[$srcNodeId])) {
+            $this->jsNodes[$srcNodeId] = [
+                'id'    => $srcNodeId,
+                'label' => $fnName === '(module)' ? $filename : $fnName,
+                'class' => $filename,
+                'layer' => 'JS',
+            ];
+        }
+
+        // Target node may not yet exist if it has no HTTP calls of its own
+        if (!isset($this->jsNodes[$targetNodeId])) {
+            $parts = explode('::', $targetNodeId);
+            $this->jsNodes[$targetNodeId] = [
+                'id'    => $targetNodeId,
+                'label' => isset($parts[2]) ? $parts[2] : $targetNodeId,
+                'class' => $parts[1] ?? '',
+                'layer' => 'JS',
+            ];
+        }
+
+        $edgeKey = $srcNodeId . '→' . $targetNodeId;
+        if (isset($this->jsEdges[$edgeKey])) {
+            $this->jsEdges[$edgeKey]['weight']++;
+        } else {
+            $this->jsEdges[$edgeKey] = [
+                'source' => $srcNodeId,
+                'target' => $targetNodeId,
+                'label'  => $label,
+                'type'   => 'js-fn-call',
+                'weight' => 1,
+            ];
+        }
     }
 }
