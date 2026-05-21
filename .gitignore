@@ -13,3 +13,6 @@ vendor/
 
 # Composer cache
 composer.lock
+
+#ignore .DS_Store
+.DS_Store

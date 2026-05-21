@@ -180,6 +180,21 @@ window.doSearch=function(q){
   }
 };
 document.getElementById('q').addEventListener('keydown',function(e){if(e.key==='Escape'){this.value='';window.doSearch('');}});
+window.rescan=function(){
+  var btn=document.getElementById('bRescan');
+  btn.disabled=true;btn.textContent='Scanning...';
+  fetch('/rescan',{method:'POST'})
+    .then(function(r){return r.json().then(function(d){
+      if(r.ok&&d.success){window.location.reload();}
+      else{alert('Scan failed:\n'+(d.message||'Unknown error'));}
+    });})
+    .catch(function(){alert('Cannot connect to server.\nUse ./serve.sh instead of opening file directly.');})
+    .finally(function(){btn.disabled=false;btn.textContent='↻ Re-scan';});
+};
+if(window.location.protocol==='file:'){
+  var rb=document.getElementById('bRescan');
+  if(rb){rb.disabled=true;rb.title='Requires ./serve.sh';}
+}
 show('class');
 })();
 JSEOF;
@@ -232,6 +247,8 @@ input[type=text]:focus{border-color:#3b82f6}
 .lrow:hover{background:#334155}.lrow.muted{opacity:.3}
 .dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px}
 #stats{font-size:11px;color:#64748b;margin-left:4px}
+button:disabled{opacity:.4;cursor:not-allowed}
+button:disabled:hover{background:#0f172a}
 </style>
 </head>
 <body>
@@ -250,6 +267,8 @@ input[type=text]:focus{border-color:#3b82f6}
   <span class="sep">|</span>
   <input type="text" id="q" placeholder="Search node..." oninput="doSearch(this.value)">
   <span id="stats"></span>
+  <span class="sep">|</span>
+  <button id="bRescan" onclick="rescan()">&#8635; Re-scan</button>
 </div>
 <div id="cy"></div>
 <div id="panel">
