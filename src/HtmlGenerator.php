@@ -15,6 +15,7 @@ class HtmlGenerator
         'Command'      => ['bg' => '#1c1917', 'border' => '#d97706'],
         'Notification' => ['bg' => '#1e1b4b', 'border' => '#818cf8'],
         'External'     => ['bg' => '#1f2937', 'border' => '#6b7280'],
+        'JS'           => ['bg' => '#1a2e05', 'border' => '#84cc16'],
     ];
 
     public static function generate(
@@ -49,11 +50,12 @@ class HtmlGenerator
         $out = [];
         foreach ($edges as $e) {
             $out[] = ['data' => [
-                'id'     => $e['source'] . '__' . $e['target'],
-                'source' => $e['source'],
-                'target' => $e['target'],
-                'label'  => $e['label'],
-                'weight' => (int) $e['weight'],
+                'id'       => $e['source'] . '__' . $e['target'],
+                'source'   => $e['source'],
+                'target'   => $e['target'],
+                'label'    => $e['label'],
+                'weight'   => (int) $e['weight'],
+                'edgeType' => $e['type'] ?? 'Directed',
             ]];
         }
         return json_encode(array_values($out), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -84,6 +86,7 @@ Object.keys(COLORS).forEach(function(layer){
 });
 var cy=null;
 var currentFn=null;
+var currentFrontendFn=null;
 var lo={name:'cose',animate:false,randomize:false,nodeRepulsion:5500,idealEdgeLength:110,nodeDimensionsIncludeLabels:true,padding:40};
 function buildEls(nodes,edges){
   var els=[];
@@ -99,6 +102,7 @@ var sty=[
   {selector:'edge',style:{label:'data(label)','curve-style':'bezier','target-arrow-shape':'triangle','line-color':'#334155','target-arrow-color':'#334155','font-size':9,color:'#94a3b8','text-background-color':'#0f172a','text-background-opacity':0.85,'text-background-padding':2,'min-zoomed-font-size':12,'width':'mapData(weight,1,10,1,4)',opacity:0.85}},
   {selector:'edge[edgeDir="in"]',style:{'line-color':'#56B4E9','target-arrow-color':'#56B4E9',color:'#7dd3fc'}},
   {selector:'edge[edgeDir="out"]',style:{'line-color':'#E69F00','target-arrow-color':'#E69F00',color:'#fcd34d'}},
+  {selector:'edge[edgeType="js-call"]',style:{'line-color':'#a78bfa','target-arrow-color':'#a78bfa',color:'#c4b5fd','line-style':'dashed'}},
   {selector:'.lo',style:{opacity:0.06}},
   {selector:'.hi',style:{'border-color':'#fbbf24','border-width':3,opacity:1}},
   {selector:'node.hidden',style:{display:'none'}},
@@ -172,6 +176,7 @@ function buildFnList(q){
   items.innerHTML='';
   var ql=q?q.toLowerCase():'';
   methodNodes.forEach(function(n){
+    if(n.data.layer==='JS')return;
     if(ql&&n.data.label.toLowerCase().indexOf(ql)===-1)return;
     var div=document.createElement('div');
     div.className='fn-item'+(n.data.id===currentFn?' fn-selected':'');
@@ -184,9 +189,35 @@ function buildFnList(q){
   });
 }
 window.filterFnList=function(q){buildFnList(q);};
+function buildJsFnList(q){
+  var items=document.getElementById('fn-items');
+  items.innerHTML='';
+  var ql=q?q.toLowerCase():'';
+  var groups={};
+  methodNodes.forEach(function(n){
+    if(n.data.layer!=='JS')return;
+    if(ql&&n.data.label.toLowerCase().indexOf(ql)===-1&&n.data.id.toLowerCase().indexOf(ql)===-1)return;
+    var parts=n.data.id.split('::');
+    var file=parts.length>=2?parts[1]:'unknown';
+    if(!groups[file])groups[file]=[];
+    groups[file].push(n);
+  });
+  Object.keys(groups).sort().forEach(function(file){
+    var hdr=document.createElement('div');
+    hdr.className='fn-file-hdr';
+    hdr.textContent=file;
+    items.appendChild(hdr);
+    groups[file].forEach(function(n){
+      var div=document.createElement('div');
+      div.className='fn-item'+(n.data.id===currentFrontendFn?' fn-selected':'');
+      div.textContent=n.data.label;
+      div.title=n.data.id;
+      (function(id){div.onclick=function(){window.selectJsFn(id);};})(n.data.id);
+      items.appendChild(div);
+    });
+  });
+}
 window.selectFn=function(id){
-  currentFn=id;
-  var nodeMap={};
   methodNodes.forEach(function(n){nodeMap[n.data.id]=n;});
   var relEdges=methodEdges
     .filter(function(e){return e.data.source===id||e.data.target===id;})
@@ -238,15 +269,71 @@ window.selectFn=function(id){
   makeSection(calleeEdges,'out');
   document.getElementById('panel').style.display='block';
 };
+window.selectJsFn=function(id){
+  currentFrontendFn=id;
+  var nodeMap={};
+  methodNodes.forEach(function(n){nodeMap[n.data.id]=n;});
+  var hop1=methodEdges.filter(function(e){return e.data.source===id;});
+  var routeIds=new Set();hop1.forEach(function(e){routeIds.add(e.data.target);});
+  var hop2=methodEdges.filter(function(e){return routeIds.has(e.data.source);});
+  var subIds=new Set([id]);
+  hop1.forEach(function(e){subIds.add(e.data.source);subIds.add(e.data.target);});
+  hop2.forEach(function(e){subIds.add(e.data.source);subIds.add(e.data.target);});
+  var subNodes=[];subIds.forEach(function(nid){if(nodeMap[nid])subNodes.push(nodeMap[nid]);});
+  initCy(buildEls(subNodes,hop1.concat(hop2)));
+  buildJsFnList(document.getElementById('fn-q').value);
+  var node=nodeMap[id];if(!node)return;
+  var d=node.data;
+  var idParts=id.split('::'),file=idParts.length>=2?idParts[1]:'';
+  document.getElementById('ptitle').textContent=d.label;
+  var body=document.getElementById('pbody');
+  body.innerHTML=(file?'<span style="color:#64748b;font-size:10px">'+file+'</span><br>':'')
+    +'Layer: <b style="color:#84cc16">JS Frontend</b><br>'
+    +'<code>'+id+'</code><br>'
+    +'<span style="color:#64748b">→ '+hop1.length+' API call(s)</span>';
+  function makeJsSection(edges,title,color){
+    if(!edges.length)return;
+    var sec=document.createElement('div');sec.className='conn-section';
+    var hdr=document.createElement('div');hdr.className='conn-header';
+    hdr.style.color=color;hdr.textContent=title+' ('+edges.length+')';
+    sec.appendChild(hdr);
+    var scroll=document.createElement('div');scroll.className='conns';
+    edges.forEach(function(e){
+      var targetId=e.data.target;
+      var tn=nodeMap[targetId];
+      var row=document.createElement('div');row.className='conn';
+      row.style.color=color==='#a78bfa'?'#c4b5fd':'#bfdbfe';
+      row.innerHTML='&bull; '+(tn?tn.data.label:targetId);
+      row.title=e.data.label;
+      if(color!=='#a78bfa'){(function(fnid){row.onclick=function(){show('function');window.selectFn(fnid);};})(targetId);}
+      scroll.appendChild(row);
+    });sec.appendChild(scroll);body.appendChild(sec);
+  }
+  makeJsSection(hop1,'→ API Calls','#a78bfa');
+  makeJsSection(hop2,'→ Controllers','#60a5fa');
+  document.getElementById('panel').style.display='block';
+};
 window.show=function(m){
+  document.getElementById('bFrontend').classList.toggle('on',m==='frontend');
   document.getElementById('bClass').classList.toggle('on',m==='class');
   document.getElementById('bMethod').classList.toggle('on',m==='method');
   document.getElementById('bFn').classList.toggle('on',m==='function');
   var fnList=document.getElementById('fn-list');
   var legend=document.getElementById('legend');
-  if(m==='function'){
+  var fnHdr=document.getElementById('fn-list-header');
+  if(m==='frontend'){
     legend.style.display='none';
     fnList.style.display='block';
+    fnHdr.textContent='Frontend Calls';
+    currentFrontendFn=null;
+    buildJsFnList('');
+    if(cy){cy.destroy();cy=null;}
+    document.getElementById('stats').textContent='';
+    document.getElementById('panel').style.display='none';
+  }else if(m==='function'){
+    legend.style.display='none';
+    fnList.style.display='block';
+    fnHdr.textContent='Functions';
     currentFn=null;
     buildFnList('');
     if(cy){cy.destroy();cy=null;}
@@ -281,6 +368,7 @@ window.rescan=function(){
         var fnq=document.getElementById('fn-q');
         if(currentFn)sessionStorage.setItem('restoreFn',currentFn);
         if(fnq&&fnq.value)sessionStorage.setItem('restoreFnQ',fnq.value);
+        if(currentFrontendFn)sessionStorage.setItem('restoreFrontendFn',currentFrontendFn);
         window.location.reload();
       }
       else{alert('Scan failed:\n'+(d.message||'Unknown error'));}
@@ -295,9 +383,14 @@ if(window.location.protocol==='file:'){
 (function restoreState(){
   var fn=sessionStorage.getItem('restoreFn');
   var q=sessionStorage.getItem('restoreFnQ');
+  var jsFn=sessionStorage.getItem('restoreFrontendFn');
   sessionStorage.removeItem('restoreFn');
   sessionStorage.removeItem('restoreFnQ');
-  if(fn){
+  sessionStorage.removeItem('restoreFrontendFn');
+  if(jsFn){
+    show('frontend');
+    window.selectJsFn(jsFn);
+  }else if(fn){
     show('function');
     var fnq=document.getElementById('fn-q');
     if(q&&fnq){fnq.value=q;buildFnList(q);}
@@ -369,6 +462,8 @@ input[type=text]:focus{border-color:#3b82f6}
 .fn-item:hover{background:#334155}
 .fn-selected{background:#1e3a5f;color:#93c5fd}
 .fn-cls{color:#475569;font-size:10px}
+.fn-file-hdr{color:#475569;font-size:9px;text-transform:uppercase;letter-spacing:.5px;padding:2px 5px;margin-top:6px;border-top:1px solid #1e293b;}
+.fn-file-hdr:first-child{margin-top:0;border-top:none;}
 #stats{font-size:11px;color:#64748b;margin-left:4px}
 button:disabled{opacity:.4;cursor:not-allowed}
 button:disabled:hover{background:#0f172a}
@@ -380,6 +475,7 @@ button:disabled:hover{background:#0f172a}
   <span class="meta">Generated: {$generatedAt}</span>
 </div>
 <div id="bar">
+  <button id="bFrontend" onclick="show('frontend')">Frontend View</button>
   <button id="bFn" class="on" onclick="show('function')">Function View</button>
   <button id="bMethod" onclick="show('method')">Method View</button>
   <button id="bClass" onclick="show('class')">Class View</button>
@@ -400,7 +496,7 @@ button:disabled:hover{background:#0f172a}
   <h3 id="ptitle"></h3><p id="pbody"></p>
 </div>
 <div id="legend"><h4>Layers (click to toggle)</h4></div>
-<div id="fn-list"><h4>Functions</h4><input type="text" id="fn-q" placeholder="Filter&hellip;" oninput="filterFnList(this.value)"><div id="fn-items"></div></div>
+<div id="fn-list"><h4 id="fn-list-header">Functions</h4><input type="text" id="fn-q" placeholder="Filter&hellip;" oninput="filterFnList(this.value)"><div id="fn-items"></div></div>
 <script>{$js}</script>
 </body>
 </html>
